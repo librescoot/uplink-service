@@ -1,10 +1,128 @@
 package telemetry
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+type sentEvent struct{ event, timestamp string }
+
+type fakeEventSink struct {
+	failAfter int
+	sent      []sentEvent
+}
+
+func (s *fakeEventSink) IsConnected() bool { return true }
+func (s *fakeEventSink) SendEventAt(event string, _ map[string]any, timestamp string) error {
+	if s.failAfter >= 0 && len(s.sent) >= s.failAfter {
+		return errors.New("send channel full")
+	}
+	s.sent = append(s.sent, sentEvent{event, timestamp})
+	return nil
+}
+
+func writeQueue(t *testing.T, path string, n int) {
+	t.Helper()
+	var b strings.Builder
+	for i := range n {
+		line, _ := json.Marshal(map[string]any{
+			"event":     string(rune('a' + i)),
+			"timestamp": "2026-01-0" + string(rune('1'+i)) + "T00:00:00Z",
+			"retries":   0,
+		})
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readQueue(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, line := range splitLines(string(data)) {
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
+func TestFlushKeepsTimestampsAndUnsentEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.queue")
+	writeQueue(t, path, 3)
+	sink := &fakeEventSink{failAfter: 1}
+	e := NewEventDetector(nil, sink, nil, path, 5)
+
+	e.flushBufferedEvents(context.Background())
+
+	if len(sink.sent) != 1 || sink.sent[0] != (sentEvent{"a", "2026-01-01T00:00:00Z"}) {
+		t.Fatalf("sent %v, want event a with its stored timestamp", sink.sent)
+	}
+	q := readQueue(t, path)
+	if len(q) != 2 || q[0]["event"] != "b" || q[0]["retries"] != float64(1) || q[1]["event"] != "c" || q[1]["retries"] != float64(0) {
+		t.Fatalf("queue = %v", q)
+	}
+}
+
+func TestFlushCancelledMidwayDropsOnlySentEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.queue")
+	writeQueue(t, path, 3)
+	sink := &fakeEventSink{failAfter: -1}
+	e := NewEventDetector(nil, sink, nil, path, 5)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	e.flushBufferedEvents(ctx)
+
+	q := readQueue(t, path)
+	if len(sink.sent) != 1 || len(q) != 2 || q[0]["event"] != "b" || q[1]["event"] != "c" {
+		t.Fatalf("sent %v, queue %v", sink.sent, q)
+	}
+}
+
+func TestFlushRemovesDrainedQueue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.queue")
+	writeQueue(t, path, 1)
+	e := NewEventDetector(nil, &fakeEventSink{failAfter: -1}, nil, path, 5)
+
+	e.flushBufferedEvents(context.Background())
+
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("queue still exists: %v", err)
+	}
+}
+
+func TestAppendEventLineDropsOldest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.queue")
+	for _, line := range []string{"1", "2", "3", "4", "5"} {
+		if err := appendEventLine(path, []byte(line), 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "3\n4\n5\n" {
+		t.Fatalf("queue = %q", data)
+	}
+}
 
 func TestWriteEventBufferAtomicReplacesPreviousQueue(t *testing.T) {
 	dir := t.TempDir()

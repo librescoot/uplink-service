@@ -16,16 +16,21 @@ import (
 
 	ipc "github.com/librescoot/redis-ipc"
 
-	"github.com/librescoot/uplink-service/internal/connection"
+	"github.com/librescoot/uplink-service/internal/protocol"
 )
 
 type TelemetryMonitor interface {
 	FlushAllPending()
 }
 
+type EventSink interface {
+	IsConnected() bool
+	SendEventAt(eventType string, data map[string]any, timestamp string) error
+}
+
 type EventDetector struct {
 	client         *ipc.Client
-	connMgr        *connection.Manager
+	connMgr        EventSink
 	monitor        TelemetryMonitor
 	bufferPath     string
 	maxRetries     int
@@ -38,7 +43,10 @@ type EventDetector struct {
 	bufferMu  sync.Mutex
 }
 
-func NewEventDetector(client *ipc.Client, connMgr *connection.Manager, monitor TelemetryMonitor, bufferPath string, maxRetries int) *EventDetector {
+// maxBufferedEvents bounds the on-disk queue during long offline periods.
+const maxBufferedEvents = 1000
+
+func NewEventDetector(client *ipc.Client, connMgr EventSink, monitor TelemetryMonitor, bufferPath string, maxRetries int) *EventDetector {
 	return &EventDetector{
 		client:     client,
 		connMgr:    connMgr,
@@ -464,18 +472,18 @@ func formatEventContext(data map[string]any) string {
 func (e *EventDetector) sendEvent(ctx context.Context, eventType string, data map[string]any) {
 	log.Printf("[EventDetector] Event: %s %s", eventType, formatEventContext(data))
 
+	timestamp := protocol.Timestamp()
 	event := map[string]any{
 		"event":     eventType,
 		"data":      data,
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
+		"timestamp": timestamp,
 	}
 
 	if e.connMgr.IsConnected() {
-		if err := e.connMgr.SendEvent(eventType, data); err != nil {
+		if err := e.connMgr.SendEventAt(eventType, data, timestamp); err != nil {
 			log.Printf("[EventDetector] Failed to send event, buffering: %v", err)
 			e.bufferEvent(event)
 		} else {
-
 			go e.flushBufferedEvents(ctx)
 			if e.monitor != nil {
 				go e.monitor.FlushAllPending()
@@ -500,44 +508,51 @@ func (e *EventDetector) bufferEvent(event map[string]any) {
 	e.bufferMu.Lock()
 	defer e.bufferMu.Unlock()
 
-	dir := filepath.Dir(e.bufferPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		log.Printf("[EventDetector] Failed to create buffer directory: %v", err)
+	if err := appendEventLine(e.bufferPath, data, maxBufferedEvents); err != nil {
+		log.Printf("[EventDetector] Failed to buffer event: %v", err)
 		return
+	}
+	log.Printf("[EventDetector] Buffered event to %s", e.bufferPath)
+}
+
+// appendEventLine drops the oldest lines once the queue holds max events.
+func appendEventLine(path string, line []byte, max int) error {
+	existing, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if lines := splitLines(string(existing)); len(lines) >= max {
+		kept := append(lines[len(lines)-max+1:], string(line))
+		return writeFileAtomic(path, 0o644, func(w io.Writer) error {
+			_, err := io.WriteString(w, strings.Join(kept, "\n")+"\n")
+			return err
+		})
 	}
 
-	f, err := os.OpenFile(e.bufferPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		log.Printf("[EventDetector] Failed to open buffer file: %v", err)
-		return
+		return err
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := f.Write(append(line, '\n')); err != nil {
 		_ = f.Close()
-		log.Printf("[EventDetector] Failed to write event to buffer: %v", err)
-		return
-	}
-	if _, err := f.Write([]byte("\n")); err != nil {
-		_ = f.Close()
-		log.Printf("[EventDetector] Failed to write newline to buffer: %v", err)
-		return
+		return err
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		log.Printf("[EventDetector] Failed to sync event buffer: %v", err)
-		return
+		return err
 	}
-	if err := f.Close(); err != nil {
-		log.Printf("[EventDetector] Failed to close event buffer: %v", err)
-		return
-	}
-
-	log.Printf("[EventDetector] Buffered event to %s", e.bufferPath)
+	return f.Close()
 }
 
 func (e *EventDetector) FlushBufferedEvents(ctx context.Context) {
 	e.flushBufferedEvents(ctx)
 }
 
+// flushBufferedEvents sends queued events with their original timestamps and
+// rewrites the queue on every exit, keeping whatever was not sent.
 func (e *EventDetector) flushBufferedEvents(ctx context.Context) {
 	if !e.connMgr.IsConnected() {
 		return
@@ -546,24 +561,23 @@ func (e *EventDetector) flushBufferedEvents(ctx context.Context) {
 	e.bufferMu.Lock()
 	defer e.bufferMu.Unlock()
 
-	if _, err := os.Stat(e.bufferPath); os.IsNotExist(err) {
+	data, err := os.ReadFile(e.bufferPath)
+	if os.IsNotExist(err) {
 		return
 	}
-
-	log.Println("[EventDetector] Flushing buffered events...")
-
-	data, err := os.ReadFile(e.bufferPath)
 	if err != nil {
 		log.Printf("[EventDetector] Failed to read buffer: %v", err)
 		return
 	}
 
-	lines := splitLines(string(data))
-	var failedEvents []map[string]any
+	log.Println("[EventDetector] Flushing buffered events...")
+
+	var remaining []map[string]any
 	successCount := 0
 	discardedCount := 0
+	stopped := false
 
-	for i, line := range lines {
+	for _, line := range splitLines(string(data)) {
 		if line == "" {
 			continue
 		}
@@ -575,61 +589,55 @@ func (e *EventDetector) flushBufferedEvents(ctx context.Context) {
 			continue
 		}
 
+		eventType, _ := event["event"].(string)
 		retries := 0
 		if r, ok := event["retries"].(float64); ok {
 			retries = int(r)
 		}
-
 		if retries >= e.maxRetries {
-			eventType, _ := event["event"].(string)
 			log.Printf("[EventDetector] Event %s exceeded max retries (%d), discarding", eventType, e.maxRetries)
 			discardedCount++
 			continue
 		}
 
-		eventType, _ := event["event"].(string)
-		eventData, _ := event["data"].(map[string]any)
+		if stopped {
+			remaining = append(remaining, event)
+			continue
+		}
 
-		if err := e.connMgr.SendEvent(eventType, eventData); err != nil {
+		eventData, _ := event["data"].(map[string]any)
+		timestamp, _ := event["timestamp"].(string)
+		if timestamp == "" {
+			timestamp = protocol.Timestamp()
+		}
+		if err := e.connMgr.SendEventAt(eventType, eventData, timestamp); err != nil {
 			log.Printf("[EventDetector] Failed to send buffered event %s (retry %d/%d): %v",
 				eventType, retries+1, e.maxRetries, err)
 			event["retries"] = retries + 1
-			failedEvents = append(failedEvents, event)
-
-			for _, remaining := range lines[i+1:] {
-				if remaining == "" {
-					continue
-				}
-				var ev map[string]any
-				if err := json.Unmarshal([]byte(remaining), &ev); err == nil {
-					failedEvents = append(failedEvents, ev)
-				}
-			}
-			break
+			remaining = append(remaining, event)
+			stopped = true
+			continue
 		}
 
 		successCount++
 		select {
 		case <-ctx.Done():
-			return
+			stopped = true
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 
-	log.Printf("[EventDetector] Flushed %d events, %d failed (will retry), %d discarded",
-		successCount, len(failedEvents), discardedCount)
+	log.Printf("[EventDetector] Flushed %d events, %d kept for retry, %d discarded",
+		successCount, len(remaining), discardedCount)
 
-	if len(failedEvents) > 0 {
-		if err := writeEventBufferAtomic(e.bufferPath, failedEvents); err != nil {
-			log.Printf("[EventDetector] Failed to rewrite buffer: %v", err)
-			return
-		}
-		log.Printf("[EventDetector] Rewrote buffer with %d failed events", len(failedEvents))
-	} else {
-
+	if len(remaining) == 0 {
 		if err := os.Remove(e.bufferPath); err != nil && !os.IsNotExist(err) {
 			log.Printf("[EventDetector] Failed to remove buffer file: %v", err)
 		}
+		return
+	}
+	if err := writeEventBufferAtomic(e.bufferPath, remaining); err != nil {
+		log.Printf("[EventDetector] Failed to rewrite buffer: %v", err)
 	}
 }
 

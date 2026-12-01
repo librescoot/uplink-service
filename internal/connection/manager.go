@@ -500,7 +500,8 @@ func (m *Manager) SendTelemetryBatch(snapshots []protocol.TelemetrySnapshot) err
 	}
 }
 
-func (m *Manager) SendEvent(eventType string, data map[string]any) error {
+// SendEventAt keeps the time an event occurred, which matters for replayed events.
+func (m *Manager) SendEventAt(eventType string, data map[string]any, timestamp string) error {
 	if !m.IsConnected() {
 		return fmt.Errorf("not connected")
 	}
@@ -509,7 +510,7 @@ func (m *Manager) SendEvent(eventType string, data map[string]any) error {
 		Type:      protocol.MsgTypeEvent,
 		Event:     eventType,
 		Data:      data,
-		Timestamp: protocol.Timestamp(),
+		Timestamp: timestamp,
 	}
 
 	msgData, err := json.Marshal(msg)
