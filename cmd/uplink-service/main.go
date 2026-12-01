@@ -201,6 +201,7 @@ func main() {
 
 	log.Println("\nShutting down gracefully...")
 	cancel()
+	buffer.Persist()
 	writeCloudStatus(remoteAccessHash, internetHash, false)
 
 	time.Sleep(1 * time.Second)

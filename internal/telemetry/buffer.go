@@ -3,9 +3,9 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -18,6 +18,9 @@ import (
 
 // No TTL: buffered telemetry is cleared only after a confirmed batch send.
 const bufferRedisKey = "uplink-service:telemetry-buffer"
+
+// Each persist rewrites the whole buffer, so additions are coalesced.
+const bufferPersistDelay = 30 * time.Second
 
 type BatchSink interface {
 	IsConnected() bool
@@ -37,8 +40,9 @@ type Buffer struct {
 	cfg           config.BufferConfig
 	drainInterval time.Duration
 
-	mu    sync.Mutex
-	items []bufferedSnapshot
+	mu           sync.Mutex
+	items        []bufferedSnapshot
+	persistTimer *time.Timer
 }
 
 func NewBuffer(client *ipc.Client, sink BatchSink, clock *timeutil.Clock, cfg config.BufferConfig, drainInterval time.Duration) *Buffer {
@@ -63,8 +67,19 @@ func (b *Buffer) Add(snapshot map[string]any, timestamp string) {
 	if b.cfg.MaxSize > 0 && len(b.items) > b.cfg.MaxSize {
 		b.items = subsample(b.items)
 	}
-	b.persistLocked()
+	if b.persistTimer == nil {
+		b.persistTimer = time.AfterFunc(bufferPersistDelay, b.Persist)
+	}
 	b.mu.Unlock()
+}
+
+// Persist writes additions not yet persisted; call it before shutdown.
+func (b *Buffer) Persist() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.persistTimer != nil {
+		b.persistLocked()
+	}
 }
 
 func (b *Buffer) StartDrainLoop(ctx context.Context) {
@@ -144,31 +159,34 @@ func subsample(items []bufferedSnapshot) []bufferedSnapshot {
 }
 
 func (b *Buffer) persistLocked() {
+	if b.persistTimer != nil {
+		b.persistTimer.Stop()
+		b.persistTimer = nil
+	}
 	data, err := json.Marshal(b.items)
 	if err != nil {
 		log.Printf("[Buffer] Marshal failed: %v", err)
 		return
 	}
 	if b.client != nil {
-
 		if err := b.client.Set(bufferRedisKey, string(data), 0); err != nil {
 			log.Printf("[Buffer] Redis persist failed: %v", err)
 		}
 	}
 	if b.cfg.PersistPath != "" {
 		// Keep a disk copy when Redis is unavailable or wiped.
-		dir := filepath.Dir(b.cfg.PersistPath)
-		_ = os.MkdirAll(dir, 0o755)
-		tmp := b.cfg.PersistPath + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o600); err == nil {
-			_ = os.Rename(tmp, b.cfg.PersistPath)
+		err := writeFileAtomic(b.cfg.PersistPath, 0o600, func(w io.Writer) error {
+			_, err := w.Write(data)
+			return err
+		})
+		if err != nil {
+			log.Printf("[Buffer] Disk persist failed: %v", err)
 		}
 	}
 }
 
 // Prefer Redis, but retain a disk fallback for Redis loss or service restarts.
 func (b *Buffer) load() {
-
 	if b.client != nil {
 		if s, err := b.client.Get(bufferRedisKey); err == nil && s != "" {
 			if b.unmarshalInto(s) {

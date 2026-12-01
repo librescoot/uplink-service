@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -633,53 +634,18 @@ func (e *EventDetector) flushBufferedEvents(ctx context.Context) {
 }
 
 func writeEventBufferAtomic(path string, events []map[string]any) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-")
-	if err != nil {
-		return err
-	}
-	tmpPath := f.Name()
-	published := false
-	defer func() {
-		if !published {
-			_ = f.Close()
-			_ = os.Remove(tmpPath)
+	return writeFileAtomic(path, 0o644, func(w io.Writer) error {
+		for _, event := range events {
+			data, err := json.Marshal(event)
+			if err != nil {
+				return err
+			}
+			if _, err := w.Write(append(data, '\n')); err != nil {
+				return err
+			}
 		}
-	}()
-	if err := f.Chmod(0o644); err != nil {
-		return err
-	}
-	for _, event := range events {
-		data, err := json.Marshal(event)
-		if err != nil {
-			return err
-		}
-		if _, err := f.Write(data); err != nil {
-			return err
-		}
-		if _, err := f.Write([]byte("\n")); err != nil {
-			return err
-		}
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	if err := d.Sync(); err != nil {
-		return err
-	}
-	published = true
-	return nil
+		return nil
+	})
 }
 
 func splitLines(s string) []string {
