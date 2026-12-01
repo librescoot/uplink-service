@@ -38,7 +38,7 @@ Remote commands are translated into Redis queue requests. Common mappings are:
 |---|---|
 | `unlock`, `lock`, `lock_hibernate`, `force_lock` | `scooter:state`: `unlock`, `lock`, `lock-hibernate`, `force-lock` |
 | `open_seatbox` | `scooter:seatbox`: `open` |
-| `honk` | `scooter:horn`: `on`, then `off` after required `duration` milliseconds |
+| `honk` | `scooter:horn`: `on`, then `off` after required `duration` milliseconds (1 to 10000) |
 | `blinker_left`, `blinker_right`, `blinker_both`, `blinker_off` | `scooter:blinker`: `left`, `right`, `both`, `off` |
 | `dashboard_on`, `dashboard_off`, `engine_on`, `engine_off`, `handlebar_lock`, `handlebar_unlock` | `scooter:hardware` with the corresponding `name:on`, `name:off`, `handlebar:lock`, or `handlebar:unlock` value |
 | `reboot`, `hibernate`, `hibernate_manual` | `scooter:power`: `reboot`, `hibernate`, `hibernate-manual` |
