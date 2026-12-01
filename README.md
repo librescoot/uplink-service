@@ -12,7 +12,7 @@ Part of the [Librescoot](https://librescoot.org/) open-source platform.
 - Initial full state and subsequent priority/debounced telemetry updates from vehicle Redis/Valkey hashes.
 - Persistent telemetry buffering and line-oriented event buffering for offline operation.
 - Event reporting for battery, power, connectivity, locks, GPS, temperature, OTA errors, alarm, USB mode changes, and Redis Stream fault changes.
-- Server-issued commands for vehicle control, navigation, diagnostics, configuration, keycards, trip counters, update checks, and service restart, subject to configuration and environment checks.
+- Server-issued commands for vehicle control, navigation, diagnostics, configuration, keycards, trip counters, update checks, and service restart, subject to the per-command configuration.
 - NTP clock synchronization and modem metadata collection.
 
 ## Operation and interfaces
@@ -81,7 +81,7 @@ Unset values receive these relevant defaults: five-minute keepalive, five-minute
 
 `telemetry.intervals` controls periodic snapshot cadence. The defaults are 30 seconds in `ready-to-drive`, five minutes in other states with a main battery, eight hours without one, and 24 hours while `hibernating`.
 
-The `commands` map can disable individual commands or define default parameters. The `shell` command is rejected unless `environment: development`; use production for deployed vehicles. `service_name` controls the unit targeted by restart handling and is auto-detected when omitted.
+The `commands` map can disable individual commands or define default parameters. `environment` is reported as `meta.environment` and does not gate commands. `service_name` controls the unit targeted by restart handling and is auto-detected when omitted.
 
 ## Build and test
 
@@ -110,7 +110,7 @@ Runtime dependencies are a reachable WebSocket server, Redis/Valkey, vehicle ser
 
 - The configuration file contains an authentication token. Keep `/data/uplink-service/uplink.yaml`, event queue, and telemetry buffer readable and writable only by trusted administrators and the service account; the shipped tmpfiles directory mode alone does not protect files created within it.
 - Use `wss://` for cloud endpoints. The client supports the configured URL directly and does not add transport security or certificate policy beyond the WebSocket/TLS stack.
-- Remote commands can control locks, power, horn, blinkers, and configuration. Keep the server, token issuance, Redis/Valkey access, and command configuration under strict administrative control. Leave `environment: production` and the `redis` debug command disabled unless there is a controlled maintenance need.
+- Remote commands can control locks, power, horn, blinkers, and configuration. Keep the server, token issuance, Redis/Valkey access, and command configuration under strict administrative control. Leave the `redis` debug command disabled unless there is a controlled maintenance need.
 - Offline event and telemetry buffers are persistent local records. Monitor available `/data` space and protect their contents as vehicle operational data.
 - A command response reports local dispatch success or failure; it does not prove that the downstream service completed the requested action.
 

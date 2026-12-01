@@ -199,10 +199,6 @@ func (c *Config) CommandDisabled(command string) bool {
 	return ok && cc.Disabled
 }
 
-func (c *Config) IsDevelopment() bool {
-	return c.Environment == "development"
-}
-
 func parseDurationOr(s string, def time.Duration) time.Duration {
 	if s == "" {
 		return def

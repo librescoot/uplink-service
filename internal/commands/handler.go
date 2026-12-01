@@ -90,17 +90,12 @@ func (h *Handler) applyConfigUpdate(upd *protocol.ConfigUpdateMessage) {
 }
 
 // executeCommand enforces the remote-command allowlist before dispatching to
-// vehicle queues; shell remains development-only even when remotely requested.
+// vehicle queues.
 func (h *Handler) executeCommand(cmd *protocol.CommandMessage) {
 	log.Printf("[CommandHandler] Executing: %s (req_id=%s)", cmd.Command, cmd.RequestID)
 
 	if cmd.Command != "ping" && cmd.Command != "get_state" && h.cfg.CommandDisabled(cmd.Command) {
 		h.sendResponse(cmd.RequestID, cmd.Command, nil, fmt.Errorf("command disabled in config"))
-		return
-	}
-	// Never expose remote shell access outside development.
-	if cmd.Command == "shell" && !h.cfg.IsDevelopment() {
-		h.sendResponse(cmd.RequestID, cmd.Command, nil, fmt.Errorf("command not allowed in this environment"))
 		return
 	}
 

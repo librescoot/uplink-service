@@ -33,7 +33,7 @@ func TestReflectionRoundTrip(t *testing.T) {
 	if err := c.SetField("environment", "development"); err != nil {
 		t.Fatalf("set environment: %v", err)
 	}
-	if !c.IsDevelopment() {
+	if c.Environment != "development" {
 		t.Errorf("expected development mode")
 	}
 

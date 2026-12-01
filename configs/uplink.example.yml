@@ -8,8 +8,7 @@ scooter:
   token: "YOUR_AUTH_TOKEN_HERE"
   name: ""                       # optional friendly name
 
-# production | development. Development unlocks otherwise-restricted commands
-# (e.g. shell).
+# production | development. Reported as meta.environment in telemetry.
 environment: "production"
 
 # systemd unit name for the restart command; auto-detected when empty.
