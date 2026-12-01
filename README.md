@@ -8,9 +8,9 @@ Part of the [Librescoot](https://librescoot.org/) open-source platform.
 
 ## Capabilities
 
-- Authenticated WebSocket connection with 1-second exponential reconnect backoff capped by configuration and configurable keepalives.
+- Authenticated WebSocket connection with 1-second exponential reconnect backoff capped by configuration and configurable keepalives. Each keepalive round also sends a WebSocket ping; the connection is dropped and re-established if authentication takes longer than 30 seconds or nothing, not even a pong, arrives for two keepalive intervals.
 - Initial full state and subsequent priority/debounced telemetry updates from vehicle Redis/Valkey hashes.
-- Persistent telemetry buffering and line-oriented event buffering for offline operation.
+- Persistent telemetry buffering and line-oriented event buffering for offline operation. Snapshots taken while disconnected, or whose send fails, are buffered and sent as a `telemetry_batch` after reconnecting; the buffer is written to Redis/Valkey and its disk file at most every 30 seconds and on shutdown. Buffered events keep the timestamp at which they occurred, and the event queue keeps the newest 1000 events.
 - Event reporting for battery, power, connectivity, locks, GPS, temperature, OTA errors, alarm, USB mode changes, and Redis Stream fault changes.
 - Server-issued commands for vehicle control, navigation, diagnostics, configuration, keycards, trip counters, update checks, and service restart, subject to the per-command configuration.
 - NTP clock synchronization and modem metadata collection.
@@ -43,7 +43,7 @@ Remote commands are translated into Redis queue requests. Common mappings are:
 | `dashboard_on`, `dashboard_off`, `engine_on`, `engine_off`, `handlebar_lock`, `handlebar_unlock` | `scooter:hardware` with the corresponding `name:on`, `name:off`, `handlebar:lock`, or `handlebar:unlock` value |
 | `reboot`, `hibernate`, `hibernate_manual` | `scooter:power`: `reboot`, `hibernate`, `hibernate-manual` |
 | `alarm_arm`, `alarm_disarm`, `alarm_enable`, `alarm_disable`, `alarm_stop` | `scooter:alarm`: `arm`, `disarm`, `enable`, `disable`, `stop` |
-| `trip_reset` | `scooter:trip`: JSON `counter.reset` request with a one-minute deadline |
+| `trip_reset` | `scooter:trip`: JSON `counter.reset` request with a 30-second deadline |
 | `update_check` | `scooter:update:mdb` and/or `scooter:update:dbc`: `check-now` (the MDB alone when it orchestrates DBC checks) |
 
 It also handles `locate`, `alarm`, `navigate`, `redis`, `config:get`, `config:set`, `config:del`, `config:save`, `keycards:list`, `keycards:add`, `keycards:delete`, `keycards:master_key:get`, `keycards:master_key:set`, `trip_reset`, `update_check`, `restart`, `get_state`, and `ping`. Every accepted command receives a `command_response` carrying the original request ID and a `success` or `failed` status.
