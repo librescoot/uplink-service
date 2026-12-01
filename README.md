@@ -77,7 +77,7 @@ scooter:
 redis_url: "localhost:6379"
 ```
 
-Unset values receive these relevant defaults: five-minute keepalive, five-minute reconnect cap, `/data/uplink-service/events.queue`, event retry limit 5, five-minute transmit period, telemetry buffer maximum 1000 snapshots, telemetry-buffer retry limit 5, one-minute buffer retry interval, `/data/uplink-service/telemetry-buffer.json`, production environment, `pool.ntp.org`, and local Redis/Valkey.
+Unset values receive these relevant defaults: five-minute keepalive, five-minute reconnect cap, `/data/uplink-service/events.queue`, event retry limit 5, five-minute transmit period, telemetry buffer maximum 1000 snapshots, `/data/uplink-service/telemetry-buffer.json`, production environment, `pool.ntp.org`, and local Redis/Valkey.
 
 `telemetry.intervals` controls periodic snapshot cadence. The defaults are 30 seconds in `ready-to-drive`, five minutes in other states with a main battery, eight hours without one, and 24 hours while `hibernating`.
 

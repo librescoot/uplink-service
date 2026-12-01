@@ -27,8 +27,6 @@ telemetry:
   buffer:
     enabled: true
     max_size: 1000               # snapshots kept before subsampling
-    max_retries: 5
-    retry_interval: "1m"
     persist_path: "/data/uplink-service/telemetry-buffer.json"
   intervals:                     # liveness cadence per vehicle state
     driving: "30s"

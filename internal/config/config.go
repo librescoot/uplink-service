@@ -51,11 +51,9 @@ type TelemetryConfig struct {
 }
 
 type BufferConfig struct {
-	Enabled       bool   `yaml:"enabled"`
-	MaxSize       int    `yaml:"max_size"`
-	MaxRetries    int    `yaml:"max_retries"`
-	RetryInterval string `yaml:"retry_interval"`
-	PersistPath   string `yaml:"persist_path"`
+	Enabled     bool   `yaml:"enabled"`
+	MaxSize     int    `yaml:"max_size"`
+	PersistPath string `yaml:"persist_path"`
 }
 
 type IntervalsConfig struct {
@@ -143,10 +141,6 @@ func (c *UplinkConfig) GetReconnectMaxDelay() time.Duration {
 
 func (c *TelemetryConfig) GetTransmitPeriod() time.Duration {
 	return parseDurationOr(c.TransmitPeriod, 5*time.Minute)
-}
-
-func (c *BufferConfig) GetRetryInterval() time.Duration {
-	return parseDurationOr(c.RetryInterval, time.Minute)
 }
 
 func (c *IntervalsConfig) Interval(state string, mainBatteryPresent bool) time.Duration {
@@ -262,12 +256,6 @@ func (config *Config) applyDefaults() {
 	}
 	if config.Telemetry.Buffer.MaxSize == 0 {
 		config.Telemetry.Buffer.MaxSize = 1000
-	}
-	if config.Telemetry.Buffer.MaxRetries == 0 {
-		config.Telemetry.Buffer.MaxRetries = 5
-	}
-	if config.Telemetry.Buffer.RetryInterval == "" {
-		config.Telemetry.Buffer.RetryInterval = "1m"
 	}
 	if config.Telemetry.Buffer.PersistPath == "" {
 		config.Telemetry.Buffer.PersistPath = "/data/uplink-service/telemetry-buffer.json"
