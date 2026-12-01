@@ -151,31 +151,26 @@ func main() {
 	}
 
 	go func() {
-		firstConnection := true
+		started := false
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-connMgr.ConnectedChannel():
-				if firstConnection {
+				if !started {
 					log.Println("[Main] Connection established, starting watchers...")
-
-					go monitor.Start(ctx)
-					go eventDetector.Start(ctx)
-				} else {
-					log.Println("[Main] Reconnected")
-				}
-
-				if firstConnection {
-					state, err := collector.CollectState(ctx)
-					if err != nil {
-						log.Printf("[Main] Failed to collect state: %v", err)
-						continue
+					state, ok := collectBaseline(ctx, collector)
+					if !ok {
+						return
 					}
 					monitor.InitializeBaseline(state)
 					eventDetector.InitializeBaseline(state)
-					firstConnection = false
+					go monitor.Start(ctx)
+					go eventDetector.Start(ctx)
 					go buffer.StartDrainLoop(ctx)
+					started = true
+				} else {
+					log.Println("[Main] Reconnected")
 				}
 
 				log.Println("[Main] Sending full telemetry snapshot...")
@@ -206,6 +201,22 @@ func main() {
 
 	time.Sleep(1 * time.Second)
 	log.Println("Stopped.")
+}
+
+// collectBaseline retries until the watchers have a baseline, so they start exactly once.
+func collectBaseline(ctx context.Context, collector *telemetry.Collector) (map[string]any, bool) {
+	for {
+		state, err := collector.CollectState(ctx)
+		if err == nil {
+			return state, true
+		}
+		log.Printf("[Main] Failed to collect baseline state, retrying: %v", err)
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(5 * time.Second):
+		}
+	}
 }
 
 func startClockSync(ctx context.Context, cfg *config.Config, clock *timeutil.Clock) {
