@@ -81,11 +81,7 @@ func (p *Publisher) Publish(snapshot map[string]any, forceFull bool) error {
 	vehicleState := stateOf(snapshot)
 
 	if !p.sink.IsConnected() {
-		// Buffer full snapshots; deltas require the server baseline.
-		if p.buffer != nil {
-			p.buffer.Add(snapshot, p.clock.Now())
-		}
-		p.lastSentFlat = nil
+		p.bufferLocked(snapshot)
 		return nil
 	}
 
@@ -96,6 +92,7 @@ func (p *Publisher) Publish(snapshot map[string]any, forceFull bool) error {
 
 	if full {
 		if err := p.sink.SendState(snapshot); err != nil {
+			p.bufferLocked(snapshot)
 			return err
 		}
 		p.lastSentFlat = flat
@@ -115,6 +112,14 @@ func (p *Publisher) Publish(snapshot map[string]any, forceFull bool) error {
 	p.lastVehicleState = vehicleState
 	p.flushesSinceFull++
 	return nil
+}
+
+// bufferLocked keeps full snapshots only; deltas require the server baseline.
+func (p *Publisher) bufferLocked(snapshot map[string]any) {
+	if p.buffer != nil {
+		p.buffer.Add(snapshot, p.clock.Now())
+	}
+	p.lastSentFlat = nil
 }
 
 // smoothParkedGPS suppresses stationary jitter but never masks movement while driving.

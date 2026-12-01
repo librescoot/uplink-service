@@ -8,8 +8,6 @@ import (
 	"time"
 
 	ipc "github.com/librescoot/redis-ipc"
-
-	"github.com/librescoot/uplink-service/internal/connection"
 )
 
 type Priority int
@@ -106,7 +104,6 @@ type EventFlusher interface {
 type Monitor struct {
 	client       *ipc.Client
 	collector    *Collector
-	connMgr      *connection.Manager
 	flusher      TelemetryFlusher
 	eventFlusher EventFlusher
 	ctx          context.Context
@@ -120,11 +117,10 @@ type Monitor struct {
 	lastValues map[string]string
 }
 
-func NewMonitor(client *ipc.Client, collector *Collector, connMgr *connection.Manager) *Monitor {
+func NewMonitor(client *ipc.Client, collector *Collector) *Monitor {
 	return &Monitor{
 		client:            client,
 		collector:         collector,
-		connMgr:           connMgr,
 		priorityDeadlines: priorityDeadlines,
 		priorityArmed:     make(map[Priority]*time.Timer),
 		lastValues:        make(map[string]string),
@@ -232,16 +228,11 @@ func (m *Monitor) armLocked(priority Priority) {
 }
 
 // onDeadline collapses all pending priorities into one fresh telemetry flush.
+// The flusher buffers the snapshot while disconnected.
 func (m *Monitor) onDeadline(priority Priority) {
 	m.mu.Lock()
 	m.clearTimersLocked()
-	connected := m.connMgr.IsConnected()
 	m.mu.Unlock()
-
-	if !connected {
-
-		return
-	}
 
 	log.Printf("[Monitor] Flush (triggered by %s)", priorityNames[priority])
 	m.doFlush()
@@ -250,12 +241,8 @@ func (m *Monitor) onDeadline(priority Priority) {
 func (m *Monitor) FlushAllPending() {
 	m.mu.Lock()
 	m.clearTimersLocked()
-	connected := m.connMgr.IsConnected()
 	m.mu.Unlock()
 
-	if !connected {
-		return
-	}
 	m.doFlush()
 }
 

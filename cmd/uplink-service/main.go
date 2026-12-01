@@ -108,7 +108,7 @@ func main() {
 
 	connMgr := connection.NewManager(cfg, version)
 	collector := telemetry.NewCollector(client, version, cfg, modem)
-	monitor := telemetry.NewMonitor(client, collector, connMgr)
+	monitor := telemetry.NewMonitor(client, collector)
 	eventDetector := telemetry.NewEventDetector(client, connMgr, monitor, cfg.Telemetry.EventBufferPath, cfg.Telemetry.EventMaxRetries)
 	cmdHandler := commands.NewHandler(connMgr, client, collector, cfg)
 
@@ -189,7 +189,7 @@ func main() {
 		}
 	}()
 
-	go intervalTicker(ctx, cfg, client, connMgr, publisher)
+	go intervalTicker(ctx, cfg, client, publisher)
 
 	cmdHandler.Start(ctx)
 
@@ -236,17 +236,15 @@ func startClockSync(ctx context.Context, cfg *config.Config, clock *timeutil.Clo
 	}()
 }
 
-func intervalTicker(ctx context.Context, cfg *config.Config, client *ipc.Client, connMgr *connection.Manager, publisher *telemetry.Publisher) {
+func intervalTicker(ctx context.Context, cfg *config.Config, client *ipc.Client, publisher *telemetry.Publisher) {
 	for {
 		interval := telemetryInterval(cfg, client)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(interval):
-			if connMgr.IsConnected() {
-				if err := publisher.Flush(ctx, false); err != nil {
-					log.Printf("[Main] Interval flush failed: %v", err)
-				}
+			if err := publisher.Flush(ctx, false); err != nil {
+				log.Printf("[Main] Interval flush failed: %v", err)
 			}
 		}
 	}
