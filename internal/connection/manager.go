@@ -18,6 +18,8 @@ const (
 	initialRetryDelay = 1 * time.Second
 	retryMultiplier   = 2.0
 	protocolVersion   = 0
+	authTimeout       = 30 * time.Second
+	writeTimeout      = 10 * time.Second
 )
 
 type Manager struct {
@@ -111,12 +113,11 @@ func (m *Manager) connect(ctx context.Context) error {
 		EnableCompression: true,
 		HandshakeTimeout:  10 * time.Second,
 	}
-	conn, _, err := dialer.Dial(m.config.Uplink.ServerURL, nil)
+	conn, _, err := dialer.DialContext(ctx, m.config.Uplink.ServerURL, nil)
 	if err != nil {
 		return fmt.Errorf("dial failed: %w", err)
 	}
 	defer func() {
-
 		_ = conn.Close()
 		m.mu.Lock()
 		m.conn = nil
@@ -190,12 +191,15 @@ func (m *Manager) authenticate() error {
 	conn := m.conn
 	m.mu.RUnlock()
 
+	deadline := time.Now().Add(authTimeout)
+	_ = conn.SetWriteDeadline(deadline)
 	if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
 		return fmt.Errorf("write auth failed: %w", err)
 	}
 
 	m.addBytesSent(int64(len(data)))
 
+	_ = conn.SetReadDeadline(deadline)
 	_, message, err := conn.ReadMessage()
 	if err != nil {
 		return fmt.Errorf("read auth response failed: %w", err)
@@ -219,26 +223,34 @@ func (m *Manager) authenticate() error {
 	return nil
 }
 
+// readTimeout spans two keepalive rounds; each round sends a ping, so a
+// healthy server answers with at least a pong regardless of its own keepalive.
+func (m *Manager) readTimeout() time.Duration {
+	return 2 * m.config.Uplink.GetKeepaliveInterval()
+}
+
 // readLoop admits commands only after authenticated transport parsing.
 func (m *Manager) readLoop(readDone chan struct{}, stopSignal <-chan struct{}) {
 	defer close(readDone)
 
-	for {
+	m.mu.RLock()
+	conn := m.conn
+	m.mu.RUnlock()
+	if conn == nil {
+		return
+	}
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(m.readTimeout()))
+	})
 
+	for {
 		select {
 		case <-stopSignal:
 			return
 		default:
 		}
 
-		m.mu.RLock()
-		conn := m.conn
-		m.mu.RUnlock()
-
-		if conn == nil {
-			return
-		}
-
+		_ = conn.SetReadDeadline(time.Now().Add(m.readTimeout()))
 		_, message, err := conn.ReadMessage()
 		if err != nil {
 			if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
@@ -322,14 +334,12 @@ func (m *Manager) writeLoop(stopSignal <-chan struct{}) {
 			m.mu.RLock()
 			conn := m.conn
 			connected := m.connected
+			m.mu.RUnlock()
 			if conn == nil || !connected {
-				m.mu.RUnlock()
 				continue
 			}
-			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 			err := conn.WriteMessage(websocket.TextMessage, data)
-			m.mu.RUnlock()
-
 			if err != nil {
 				log.Printf("[ConnectionManager] Write error: %v", err)
 				return
@@ -350,9 +360,17 @@ func (m *Manager) keepaliveLoop(stopSignal <-chan struct{}) {
 		case <-stopSignal:
 			return
 		case <-ticker.C:
-
 			if !m.IsConnected() {
 				continue
+			}
+
+			m.mu.RLock()
+			conn := m.conn
+			m.mu.RUnlock()
+			if conn != nil {
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout)); err != nil {
+					log.Printf("[ConnectionManager] Ping failed: %v", err)
+				}
 			}
 
 			msg := protocol.KeepaliveMessage{
