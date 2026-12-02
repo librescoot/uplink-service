@@ -216,9 +216,6 @@ func (h *Handler) sendCommand(queue, cmd string) error {
 	return nil
 }
 
-// maxHonkDuration caps how long a single remote command can hold the horn on.
-const maxHonkDuration = 10 * time.Second
-
 // honk always schedules an off command, including when its caller has returned.
 func (h *Handler) honk(params map[string]any) error {
 	durationMs, ok := params["duration"].(float64)
@@ -231,9 +228,6 @@ func (h *Handler) honk(params map[string]any) error {
 	}
 
 	duration := time.Duration(durationMs) * time.Millisecond
-	if duration <= 0 || duration > maxHonkDuration {
-		return fmt.Errorf("duration must be between 1 and %d ms", maxHonkDuration.Milliseconds())
-	}
 	log.Printf("[CommandHandler] Honking for %v", duration)
 
 	if err := h.sendCommand("scooter:horn", "on"); err != nil {
