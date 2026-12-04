@@ -387,10 +387,10 @@ func (a *Adapter) drainRedisEvents(events <-chan interface{}) (bool, error) {
 		select {
 		case event, ok := <-events:
 			if !ok {
-				return false, fmt.Errorf("Redis subscription ended during recovery")
+				return false, fmt.Errorf("redis subscription ended during recovery")
 			}
 			if _, ok := event.(*redis.Subscription); ok {
-				return false, fmt.Errorf("Redis subscription changed during recovery")
+				return false, fmt.Errorf("redis subscription changed during recovery")
 			}
 			if message, ok := event.(*redis.Message); ok && message.Channel == settingsChannel && strings.Contains(message.Payload, "ride-group.blocked") {
 				settingsChanged = true

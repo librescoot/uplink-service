@@ -75,12 +75,13 @@ func TestV2BackendTransportConformance(t *testing.T) {
 				Type string `json:"type"`
 			}
 			_ = json.Unmarshal([]byte(frame), &h)
-			if h.Type == v2ControlType {
+			switch h.Type {
+			case v2ControlType:
 				v, _ := ParseControlV2([]byte(frame))
 				if v.Action == "grant" {
 					grant = v
 				}
-			} else if h.Type == v2PeerType {
+			case v2PeerType:
 				points = append(points, []byte(frame))
 			}
 		}
