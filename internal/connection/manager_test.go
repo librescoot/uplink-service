@@ -129,3 +129,38 @@ func TestPongsKeepQuietConnectionAlive(t *testing.T) {
 		}
 	})
 }
+
+func TestWriteFailureDropsConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hold := make(chan struct{})
+		t.Cleanup(func() { close(hold) })
+		// The server keeps talking but stops reading, so the client's next
+		// write times out while its read side stays healthy.
+		m := startServer(t, func(c *websocket.Conn) {
+			for {
+				select {
+				case <-hold:
+					return
+				case <-time.After(time.Second):
+				}
+				if c.WriteMessage(websocket.TextMessage, []byte(`{"type":"keepalive"}`)) != nil {
+					return
+				}
+			}
+		})
+		m.config.Uplink.KeepaliveInterval = "1h"
+		status := startManager(t, m)
+		if err := m.SendState(map[string]any{"probe": 1}); err != nil {
+			t.Fatal(err)
+		}
+
+		select {
+		case connected := <-status:
+			if connected {
+				t.Fatal("expected disconnect")
+			}
+		case <-time.After(time.Minute):
+			t.Fatal("connection kept after its writer failed")
+		}
+	})
+}

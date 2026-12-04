@@ -348,6 +348,9 @@ func (m *Manager) writeLoop(stopSignal <-chan struct{}) {
 			err := conn.WriteMessage(websocket.TextMessage, data)
 			if err != nil {
 				log.Printf("[ConnectionManager] Write error: %v", err)
+				// Without a writer, live frames would queue unsent while the
+				// read side keeps the connection looking healthy.
+				_ = conn.Close()
 				return
 			}
 
