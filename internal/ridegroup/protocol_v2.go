@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -749,9 +748,6 @@ func nullableJSONFieldType(data []byte, name, want string) bool {
 }
 func safeNonnegative(value int64) bool { return value >= 0 && value <= maxSafeInteger }
 func finite(value float64) bool        { return !math.IsNaN(value) && !math.IsInf(value, 0) }
-func validOptionalRange(value *float64, min, max float64) bool {
-	return value == nil || (finite(*value) && *value >= min && *value <= max)
-}
 func oneOf(value string, choices ...string) bool {
 	for _, choice := range choices {
 		if value == choice {
@@ -897,5 +893,3 @@ func CanonicalV2String(value string) ([]byte, error) {
 	}
 	return canonicalizeJSONStringEscapes(mustMarshal(value))
 }
-
-func normalizedJSON(data []byte) bool { return strings.TrimSpace(string(data)) == string(data) }

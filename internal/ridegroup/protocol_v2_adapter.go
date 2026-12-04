@@ -593,10 +593,6 @@ func (a *Adapter) handlePeerStatusV2(payload []byte) {
 	a.queueRedisPublication(peersChannel, payload, time.Second)
 }
 
-func (a *Adapter) currentStopAttemptV2(challenge string) *localStopAttemptV2 {
-	return a.localAttemptsV2[challenge]
-}
-
 func (a *Adapter) expireV2LeaseLocked(now time.Time) {
 	if a.activityV2 != nil && (now.Sub(a.activityAt) >= leaseDuration || now.Before(a.activityAt)) {
 		a.activityV2 = nil
@@ -638,5 +634,3 @@ func sameControlBindingV2(a, b *ControlV2) bool {
 func sameControlIdentityV2(a, b *ControlV2) bool {
 	return sameControlBindingV2(a, b) && a.Revision == b.Revision
 }
-func controlV2JSON(value any) []byte { encoded, _ := json.Marshal(value); return encoded }
-func equalJSON(a, b any) bool        { return bytes.Equal(controlV2JSON(a), controlV2JSON(b)) }

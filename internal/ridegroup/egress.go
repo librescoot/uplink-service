@@ -18,7 +18,6 @@ type mqttPublication struct {
 	connection         string
 	topic              string
 	qos                byte
-	retained           bool
 	payload            []byte
 	expiresAt          time.Time
 	priority           int

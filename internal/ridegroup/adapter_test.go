@@ -2,7 +2,6 @@ package ridegroup
 
 import (
 	"context"
-	"encoding/json"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/librescoot/uplink-service/internal/ridegroup/wire"
 	redis "github.com/redis/go-redis/v9"
@@ -76,12 +75,4 @@ func setAdapterTestClock(a *Adapter, clock *time.Time, now time.Time) {
 }
 func testGPSFix(lat, lon string, at time.Time, accuracy float64) GPSFix {
 	return GPSFix{Latitude: lat, Longitude: lon, Timestamp: at.UTC().Format(time.RFC3339Nano), Active: true, Connected: true, State: "fix-established", Fix: "3d", Eph: &accuracy}
-}
-func publishLocalTest(t *testing.T, a *Adapter, value any) {
-	t.Helper()
-	payload, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.handleActivityV2(payload)
 }
