@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"sync"
 	"time"
 
@@ -56,6 +57,10 @@ type Manager struct {
 	liveWake           chan struct{}
 	liveReceiver       func([]byte)
 	liveReceiverClient *LiveClient
+
+	// NetDial replaces the TCP dialer, for example with an in-memory pipe in
+	// tests; nil dials the network.
+	NetDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func NewManager(cfg *config.Config, version string) *Manager {
@@ -112,6 +117,7 @@ func (m *Manager) connect(ctx context.Context) error {
 	dialer := websocket.Dialer{
 		EnableCompression: true,
 		HandshakeTimeout:  10 * time.Second,
+		NetDialContext:    m.NetDial,
 	}
 	conn, _, err := dialer.DialContext(ctx, m.config.Uplink.ServerURL, nil)
 	if err != nil {
