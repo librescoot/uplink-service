@@ -115,7 +115,7 @@ func TestV2BackendTransportConformance(t *testing.T) {
 			message, err := subscription.ReceiveMessage(ctx)
 			if err != nil {
 				cancel()
-				subscription.Close()
+				_ = subscription.Close()
 				t.Fatal("adapter did not forward backend peer", err)
 			}
 			original, _ := ParsePeerPositionV2(point)
@@ -135,7 +135,7 @@ func TestV2BackendTransportConformance(t *testing.T) {
 			}
 			delivered = append(delivered, message.Payload)
 		}
-		subscription.Close()
+		_ = subscription.Close()
 		cancel()
 		recipients++
 		deliveredFlows = append(deliveredFlows, delivered)
