@@ -2,6 +2,7 @@ package ridegroup
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"github.com/alicebob/miniredis/v2"
@@ -26,6 +27,87 @@ type hijackedPipe struct {
 
 func (h hijackedPipe) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return h.conn, bufio.NewReadWriter(h.br, bufio.NewWriter(h.conn)), nil
+}
+
+// gatedConn parks every HGET write until the test releases it, so the test
+// decides what is already queued on the subscription when recovery drains it.
+type gatedConn struct {
+	net.Conn
+	entered, release chan struct{}
+}
+
+func (c gatedConn) Write(b []byte) (int, error) {
+	if bytes.Contains(bytes.ToLower(b), []byte("hget")) {
+		c.entered <- struct{}{}
+		<-c.release
+	}
+	return c.Conn.Write(b)
+}
+
+// A probe answer that reaches the subscription while recovery is still
+// re-reading settings must reach the journal state, not be drained.
+func TestV2RecoveryKeepsProbeAnswerReceivedDuringRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := miniredis.RunT(t)
+		store.Server().Close()
+		entered, release := make(chan struct{}), make(chan struct{})
+		dial := func(gated bool) *redis.Client {
+			return redis.NewClient(&redis.Options{Dialer: func(context.Context, string, string) (net.Conn, error) {
+				client, server := net.Pipe()
+				store.Server().ServeConn(server)
+				if gated {
+					return gatedConn{client, entered, release}, nil
+				}
+				return client, nil
+			}})
+		}
+		adapterRedis, sideRedis := dial(true), dial(false)
+		defer adapterRedis.Close()
+		defer sideRedis.Close()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		controls := sideRedis.Subscribe(ctx, controlChannel)
+		defer controls.Close()
+		if _, err := controls.Receive(ctx); err != nil {
+			t.Fatal(err)
+		}
+		adapter, err := NewAdapter(ctx, Config{Enabled: true, Identifier: "local-test", ProtocolVersion: 2}, adapterRedis)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapter.OnConnected(&mqttFake{connected: true})
+		adapter.Start()
+		defer adapter.Stop()
+
+		// First settings read: queue a settings change so recovery reads again.
+		<-entered
+		if err = sideRedis.Publish(ctx, settingsChannel, "ride-group.blocked").Err(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		release <- struct{}{}
+
+		var probe LocalStopProbeV2
+		for {
+			message, err := controls.ReceiveMessage(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if probe, err = ParseLocalStopProbeV2([]byte(message.Payload)); err == nil {
+				break
+			}
+		}
+		// Second settings read: the probe answer is queued before recovery ends.
+		<-entered
+		answer, _ := json.Marshal(LocalStopV2{Version: 2, Type: v2LocalStopType, JournalRevision: 1, Phase: "idle", Challenge: probe.Challenge})
+		if err = sideRedis.Publish(ctx, activityChannel, answer).Err(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		release <- struct{}{}
+		// Without the answer no new probe is admitted before the 10 s expiry.
+		waitFor(t, func() bool { adapter.mu.Lock(); defer adapter.mu.Unlock(); return adapter.journalReady })
+	})
 }
 
 // The websocket and Redis connections run over net.Pipe inside a synctest
@@ -137,9 +219,6 @@ func TestV2ActualSocketAdapterJournalGPSAndDisconnect(t *testing.T) {
 				break
 			}
 		}
-		// Redis recovery discards messages that arrive before it completes,
-		// so let the adapter settle before answering the probe.
-		synctest.Wait()
 		if probe.Adapter != "uplink" {
 			t.Fatal("wrong adapter probe")
 		}

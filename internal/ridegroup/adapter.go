@@ -311,7 +311,8 @@ func (a *Adapter) run() {
 					}
 					subscribed[value.Channel] = true
 					if len(subscribed) == len(channels) {
-						if err := a.completeRedisRecovery(events); err != nil {
+						kept, err := a.completeRedisRecovery(events)
+						if err != nil {
 							if a.ctx.Err() == nil {
 								log.Printf("Ride-group Redis recovery unavailable; sharing remains fail-closed")
 							}
@@ -320,6 +321,9 @@ func (a *Adapter) run() {
 							continue
 						}
 						ready = true
+						for _, message := range kept {
+							a.handleRedisMessage(message)
+						}
 					}
 				case *redis.Message:
 					if !ready {
@@ -355,20 +359,26 @@ func containsChannel(channels []string, name string) bool {
 	return false
 }
 
-func (a *Adapter) completeRedisRecovery(events <-chan interface{}) error {
+// completeRedisRecovery returns the non-settings messages received after the
+// first settings read. A journal probe can be issued by that read, so its
+// answer may already be among them; the caller handles them once ready.
+func (a *Adapter) completeRedisRecovery(events <-chan interface{}) ([]*redis.Message, error) {
 	a.mu.Lock()
 	a.settingsReady = false
 	a.mu.Unlock()
+	var kept []*redis.Message
+	var keep *[]*redis.Message
 	for {
-		if _, err := a.drainRedisEvents(events); err != nil {
-			return err
+		if _, err := a.drainRedisEvents(events, keep); err != nil {
+			return nil, err
 		}
 		if err := a.refreshBlockedWithTimeout(); err != nil {
-			return err
+			return nil, err
 		}
-		settingsChanged, err := a.drainRedisEvents(events)
+		keep = &kept
+		settingsChanged, err := a.drainRedisEvents(events, keep)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !settingsChanged {
 			a.mu.Lock()
@@ -376,12 +386,12 @@ func (a *Adapter) completeRedisRecovery(events <-chan interface{}) error {
 				a.issueLocalProbeV2Locked(probeReconcileV2, nil)
 			}
 			a.mu.Unlock()
-			return nil
+			return kept, nil
 		}
 	}
 }
 
-func (a *Adapter) drainRedisEvents(events <-chan interface{}) (bool, error) {
+func (a *Adapter) drainRedisEvents(events <-chan interface{}, kept *[]*redis.Message) (bool, error) {
 	settingsChanged := false
 	for {
 		select {
@@ -392,8 +402,16 @@ func (a *Adapter) drainRedisEvents(events <-chan interface{}) (bool, error) {
 			if _, ok := event.(*redis.Subscription); ok {
 				return false, fmt.Errorf("redis subscription changed during recovery")
 			}
-			if message, ok := event.(*redis.Message); ok && message.Channel == settingsChannel && strings.Contains(message.Payload, "ride-group.blocked") {
-				settingsChanged = true
+			message, ok := event.(*redis.Message)
+			if !ok {
+				continue
+			}
+			if message.Channel == settingsChannel {
+				if strings.Contains(message.Payload, "ride-group.blocked") {
+					settingsChanged = true
+				}
+			} else if kept != nil {
+				*kept = append(*kept, message)
 			}
 		default:
 			return settingsChanged, nil
